@@ -4,10 +4,10 @@ Statistical integrity, citation verification, PRISMA audit, and structured HTML 
 
 ## What It Does
 
-* `grim`: Runs Granularity-Related Inconsistency of Means (GRIM) checks against reported means and sample sizes.
-* `verify-citations`: Validates DOI/URL formatting and checks live HTTP reachability for cited sources.
+* `grim` / `grimmer`: Runs Granularity-Related Inconsistency of Means (GRIM) and Means+SD (GRIMMER) checks against reported statistics.
+* `verify-citations` / `verify-grounding`: Validates DOI/URL formatting, live reachability (with SSRF/IMDS IP guards), typed citation ID grounding, and `<think>` tag leaks.
 * `prisma-audit`: Checks systematic review markdown for search strings, date bounds, inclusion/exclusion criteria, screening count math, and risk-of-bias fields.
-* `dom-probe` / `extract-schema`: Extracts structured JSON-LD, OpenGraph metadata, tables, and heading hierarchies from HTML or live URLs.
+* `dom-probe` / `extract-schema`: Extracts structured JSON-LD, OpenGraph metadata, tables, and heading hierarchies from HTML or live URLs with soft-failure/bot-wall detection.
 
 ## Usage
 

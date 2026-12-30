@@ -8,7 +8,9 @@
   "testCmd": "python -m unittest discover -s tests -p \"test_*.py\" -v",
   "commands": [
     "grim",
+    "grimmer",
     "verify-citations",
+    "verify-grounding",
     "dom-probe",
     "prisma-audit",
     "extract-schema"
@@ -41,6 +43,13 @@
       "sha": "377adc220d6aacf38366ba64dbe34a67c7cc9210",
       "license": "MIT",
       "notes": "Clean HTML structure and heading/link extraction patterns"
+    },
+    {
+      "repo": "open-notebook",
+      "url": "local:Repos/open-notebook",
+      "sha": "377adc220d6aacf38366ba64dbe34a67c7cc9210",
+      "license": "MIT",
+      "notes": "SSRF IP/IMDS guard, typed citation grounding, soft-failure sentinels, and think-tag hygiene"
     }
   ]
 }

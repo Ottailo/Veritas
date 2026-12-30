@@ -185,6 +185,35 @@ Assessed using RoB 2: 28 Low Risk, 10 Some Concerns, 2 High Risk.
             self.assertEqual(s_out["source_kind"], "file")
             self.assertEqual(s_out["heading_count"], 2)
 
+    def test_grimmer_ssrf_grounding_and_soft_failure(self) -> None:
+        # GRIMMER: N=10, mean=2.50 (sum=25 odd), sd=0.00 requires all equal (impossible for sum=25, N=10)
+        bad_grimmer = veritas.grimmer_check(mean="2.50", sd="0.00", sample_size=10)
+        self.assertFalse(bad_grimmer["is_grimmer_consistent"])
+        good_grimmer = veritas.grimmer_check(mean="2.50", sd="0.53", sample_size=10)
+        self.assertTrue(good_grimmer["is_grimmer_consistent"])
+
+        # SSRF link-local block (assert_safe_url + dom_probe)
+        with self.assertRaises(ValueError):
+            veritas.assert_safe_url("http://169.254.169.254/latest/meta-data/")
+        with self.assertRaises(ValueError):
+            veritas.dom_probe(url="http://169.254.169.254/latest/meta-data/")
+
+        dp_sf = veritas.dom_probe(html_text="<html><head><title>Access Denied</title></head><body></body></html>")
+        self.assertTrue(dp_sf["soft_failure"])
+
+        # Grounding + <think> leak
+        g_res = veritas.verify_grounding(
+            "<think>secret</think> See [insight:abc1] and [source:fake99].",
+            ["source_insight:abc1", "note:n1"],
+        )
+        self.assertFalse(g_res["passed"])
+        self.assertTrue(g_res["has_think_leak"])
+        self.assertEqual(g_res["ungrounded"], ["source:fake99"])
+
+        # Soft failure sentinel
+        sf = veritas.extract_schema(html_text="<html><head><title>Just a moment...</title></head><body></body></html>")
+        self.assertTrue(sf["soft_failure"])
+
 
 if __name__ == "__main__":
     unittest.main()

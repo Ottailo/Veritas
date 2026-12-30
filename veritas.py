@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import argparse
 import html.parser
+import ipaddress
 import json
 import math
 import re
+import socket
 import sys
 import urllib.error
 import urllib.parse
@@ -90,12 +92,122 @@ def is_valid_url(url: str) -> bool:
     return parsed.scheme in ("http", "https") and bool(parsed.netloc) and "." in parsed.netloc
 
 
+def _is_dangerous_ip(ip_str: str, block_private: bool = False) -> bool:
+    cleaned = ip_str.split("%", 1)[0]
+    try:
+        ip = ipaddress.ip_address(cleaned)
+    except ValueError:
+        return True
+    if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+        return True
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped and ip.ipv4_mapped.is_link_local:
+        return True
+    if str(ip) == "fd00:ec2::254":
+        return True
+    if block_private and (ip.is_private or ip.is_loopback):
+        return True
+    return False
+
+
+def assert_safe_url(url: str, block_private: bool = False) -> None:
+    """Reject link-local/IMDS SSRF targets (open-notebook url_validation pattern)."""
+    parsed = urllib.parse.urlparse(url.strip())
+    host = parsed.hostname
+    if not host:
+        raise ValueError(f"Invalid URL host: {url}")
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return
+    for info in infos:
+        addr = info[4][0]
+        if _is_dangerous_ip(addr, block_private=block_private):
+            raise ValueError(f"Blocked unsafe IP {addr} for host '{host}'")
+
+
+def grimmer_check(
+    mean: float | str,
+    sd: float | str,
+    sample_size: int,
+    decimals: int | None = None,
+    items: int = 1,
+) -> dict[str, Any]:
+    """Run GRIMMER (Granularity-Related Inconsistency of Means and Standard Deviations) check."""
+    grim_res = grim_check(mean=mean, sample_size=sample_size, decimals=decimals, items=items)
+    sd_str = str(sd).strip()
+    reported_sd = float(sd_str)
+    if not math.isfinite(reported_sd) or reported_sd < 0:
+        raise ValueError(f"sd must be finite and >= 0, got {sd}")
+    if not grim_res["is_grim_consistent"]:
+        return {**grim_res, "reported_sd": reported_sd, "is_grimmer_consistent": False, "verdict": "INCONSISTENT (GRIM failed)"}
+
+    sd_dec = _infer_decimals(sd_str)
+    sd_tol = 0.5 * (10.0 ** (-sd_dec)) + 1e-12
+    n = sample_size * items
+    int_sum = grim_res["possible_integer_sum"]
+    mean_exact = int_sum / n
+
+    # Test sample SD (ddof=1) and population SD (ddof=0) integer sum-of-squares parity
+    consistent = False
+    for ddof in (1, 0):
+        denom = max(1, n - ddof)
+        var_est = reported_sd ** 2
+        sum_sq_est = var_est * denom + n * (mean_exact ** 2)
+        for cand_sq in (math.floor(sum_sq_est), math.ceil(sum_sq_est)):
+            if (cand_sq % 2) != (int_sum % 2):
+                continue
+            cand_var = (cand_sq - n * (mean_exact ** 2)) / denom
+            if cand_var < -1e-12:
+                continue
+            cand_sd = math.sqrt(max(0.0, cand_var))
+            if abs(cand_sd - reported_sd) <= sd_tol or round(cand_sd, sd_dec) == round(reported_sd, sd_dec):
+                consistent = True
+                break
+        if consistent:
+            break
+
+    return {
+        **grim_res,
+        "reported_sd": reported_sd,
+        "sd_decimals": sd_dec,
+        "is_grimmer_consistent": consistent,
+        "verdict": "CONSISTENT" if consistent else "INCONSISTENT",
+    }
+
+
+def verify_grounding(text: str, allowed_sources: list[str]) -> dict[str, Any]:
+    """Verify typed citation IDs (source:/note:/source_insight:) against allowed_sources and flag <think> leaks."""
+    ref_re = re.compile(r"\b(source_insight|insight|note|source):([A-Za-z0-9_]{1,100})\b")
+    cited: list[str] = []
+    for kind, ident in ref_re.findall(text):
+        norm_kind = "source_insight" if kind == "insight" else kind
+        ref = f"{norm_kind}:{ident}"
+        if ref not in cited:
+            cited.append(ref)
+
+    allowed_set = {s.strip() for s in allowed_sources if s.strip()}
+    ungrounded = [c for c in cited if c not in allowed_set]
+    has_think_leak = bool(re.search(r"</?think>", text, re.IGNORECASE))
+    passed = len(ungrounded) == 0 and not has_think_leak
+    return {
+        "passed": passed,
+        "cited_count": len(cited),
+        "cited": cited,
+        "ungrounded": ungrounded,
+        "has_think_leak": has_think_leak,
+    }
+
+
 def is_valid_doi(doi: str) -> bool:
     cleaned = doi.strip().removeprefix("https://doi.org/").removeprefix("http://doi.org/").rstrip(".,;)")
     return bool(_DOI_RE.match(cleaned))
 
 
 def _check_http(url: str, timeout: float = 8.0) -> tuple[bool, int | None, str | None]:
+    try:
+        assert_safe_url(url)
+    except ValueError as exc:
+        return False, None, str(exc)
     headers = {"User-Agent": "VeritasAuditor/1.0"}
     for method in ("HEAD", "GET"):
         req = urllib.request.Request(url, headers=headers, method=method)
@@ -318,6 +430,16 @@ class _DOMExtractor(html.parser.HTMLParser):
             self._text_chars += len(data.strip())
 
 
+def _detect_soft_failure(title: str, html_text: str) -> tuple[bool, str | None]:
+    """Flag empty bodies or bot-wall/error titles on HTTP 200 responses."""
+    if not html_text.strip():
+        return True, "Empty HTML body"
+    title_low = (title or "").strip().lower()
+    if title_low in {"error", "just a moment...", "access denied", "attention required! | cloudflare"}:
+        return True, f"Soft-failure/bot-wall title: {title}"
+    return False, None
+
+
 def dom_probe(
     html_text: str | None = None,
     file_path: str | None = None,
@@ -331,6 +453,7 @@ def dom_probe(
         if file_path:
             html_text = Path(file_path).read_text(encoding="utf-8-sig")
         elif url:
+            assert_safe_url(url)
             req = urllib.request.Request(url, headers={"User-Agent": "VeritasDOMProbe/1.0"})
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 html_text = resp.read().decode("utf-8", errors="replace")
@@ -340,9 +463,12 @@ def dom_probe(
     parser = _DOMExtractor(base_url=resolved_base)
     parser.feed(html_text)
     parser.close()
+    soft_failure, soft_reason = _detect_soft_failure(parser.title, html_text)
 
     return {
         "title": parser.title,
+        "soft_failure": soft_failure,
+        "soft_failure_reason": soft_reason,
         "canonical": parser.canonical,
         "meta": parser.meta,
         "heading_count": len(parser.headings),
@@ -526,6 +652,7 @@ def extract_schema(
         if not target:
             raise ValueError("Provide an HTML file path or HTTP/HTTPS URL")
         if is_valid_url(target):
+            assert_safe_url(target)
             source_kind = "url"
             resolved_base = resolved_base or target
             req = urllib.request.Request(target, headers={"User-Agent": "VeritasSchemaExtractor/1.0"})
@@ -539,9 +666,13 @@ def extract_schema(
     parser.feed(html_text)
     parser.close()
 
+    soft_failure, soft_reason = _detect_soft_failure(parser.title, html_text)
+
     return {
         "source_kind": source_kind,
         "title": parser.title,
+        "soft_failure": soft_failure,
+        "soft_failure_reason": soft_reason,
         "canonical": parser.canonical,
         "description": parser.opengraph.get("description") or parser.meta.get("description"),
         "json_ld_count": len(parser.json_ld),
@@ -675,6 +806,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_grim.add_argument("--items", type=int, default=1, help="Number of integer Likert items averaged (default: 1)")
     p_grim.add_argument("--batch", default=None, help="Path to JSON array of {mean, n, decimals?, items?}")
 
+    p_grimmer = sub.add_parser("grimmer", help="GRIMMER statistical mean + SD consistency test")
+    p_grimmer.add_argument("--mean", required=True)
+    p_grimmer.add_argument("--sd", required=True)
+    p_grimmer.add_argument("--n", type=int, required=True)
+    p_grimmer.add_argument("--decimals", type=int, default=None)
+    p_grimmer.add_argument("--items", type=int, default=1)
+
+    p_ground = sub.add_parser("verify-grounding", help="Verify typed citation IDs against allowed sources & check <think> leaks")
+    p_ground.add_argument("--file", required=True, help="Draft markdown/text file")
+    p_ground.add_argument("--sources", required=True, help="JSON list of allowed source IDs (or object with 'sources')")
+
     p_cite = sub.add_parser("verify-citations", help="Verify URL/DOI syntax and live reachability")
     p_cite.add_argument("--urls", nargs="*", default=[], help="URLs to verify")
     p_cite.add_argument("--dois", nargs="*", default=[], help="DOIs to verify")
@@ -723,6 +865,19 @@ def main(argv: list[str] | None = None) -> int:
             res = grim_check(mean=args.mean, sample_size=args.n, decimals=args.decimals, items=args.items)
             print(json.dumps(res, indent=2))
             return 0 if res["is_grim_consistent"] else 1
+
+        if args.command == "grimmer":
+            res = grimmer_check(mean=args.mean, sd=args.sd, sample_size=args.n, decimals=args.decimals, items=args.items)
+            print(json.dumps(res, indent=2))
+            return 0 if res["is_grimmer_consistent"] else 1
+
+        if args.command == "verify-grounding":
+            text = Path(args.file).read_text(encoding="utf-8-sig")
+            raw_src = json.loads(Path(args.sources).read_text(encoding="utf-8-sig"))
+            allowed = raw_src.get("sources", raw_src) if isinstance(raw_src, dict) else raw_src
+            res = verify_grounding(text, [str(x) for x in allowed])
+            print(json.dumps(res, indent=2))
+            return 0 if res["passed"] else 1
 
         if args.command == "verify-citations":
             res = verify_citations(
