@@ -1,0 +1,46 @@
+{
+  "name": "Veritas",
+  "version": "1.1.0",
+  "description": "Research and extraction verification CLI: GRIM statistical consistency test, PRISMA completeness audit, URL/DOI citation verification, and structured HTML schema extraction.",
+  "personal_use": true,
+  "license": "MIT",
+  "entry": "veritas.py",
+  "testCmd": "python -m unittest discover -s tests -p \"test_*.py\" -v",
+  "commands": [
+    "grim",
+    "verify-citations",
+    "dom-probe",
+    "prisma-audit",
+    "extract-schema"
+  ],
+  "pinnedSources": [
+    {
+      "repo": "D4Vinci-Scrapling",
+      "url": "https://github.com/D4Vinci/Scrapling.git",
+      "sha": "5ada7ab81b4e82423b78b95f71a716182730f8b8",
+      "license": "BSD-3-Clause",
+      "notes": "Structured DOM metadata, link resolution, and extraction conventions"
+    },
+    {
+      "repo": "ScrapeGraphAI-Scrapegraph-ai",
+      "url": "https://github.com/ScrapeGraphAI/Scrapegraph-ai.git",
+      "sha": "194055e203afce41ed4e70365dbc416bad756115",
+      "license": "MIT",
+      "notes": "Schema-driven structured extraction and heading/table hierarchy conventions"
+    },
+    {
+      "repo": "academic-research-skills",
+      "url": "https://github.com/Imbad0202/academic-research-skills.git",
+      "sha": "5eb1e98ca6b98bbf47069ef25896ec1c675ea070",
+      "license": "CC-BY-4.0",
+      "notes": "GRIM statistical integrity check and citation auditing workflows"
+    },
+    {
+      "repo": "markitdown",
+      "url": "local:Repos/markitdown",
+      "sha": "377adc220d6aacf38366ba64dbe34a67c7cc9210",
+      "license": "MIT",
+      "notes": "Clean HTML structure and heading/link extraction patterns"
+    }
+  ]
+}
