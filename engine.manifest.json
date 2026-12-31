@@ -1,6 +1,8 @@
 {
   "name": "Veritas",
-  "version": "1.1.0",
+  "version": "2.0.0",
+  "studioTier": "audit",
+  "maxSourceFiles": 25,
   "description": "Research and extraction verification CLI: GRIM statistical consistency test, PRISMA completeness audit, URL/DOI citation verification, and structured HTML schema extraction.",
   "personal_use": true,
   "license": "MIT",

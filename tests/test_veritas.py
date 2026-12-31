@@ -214,6 +214,14 @@ Assessed using RoB 2: 28 Low Risk, 10 Some Concerns, 2 High Risk.
         sf = veritas.extract_schema(html_text="<html><head><title>Just a moment...</title></head><body></body></html>")
         self.assertTrue(sf["soft_failure"])
 
+    def test_studio_installer_check_json(self) -> None:
+        install_py = Path(__file__).resolve().parents[1] / "setup" / "install.py"
+        proc = subprocess.run([sys.executable, str(install_py), "--check", "--json"], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["studio"], "Veritas")
+        self.assertIn("core", payload["profiles"])
+
 
 if __name__ == "__main__":
     unittest.main()
